@@ -1,0 +1,842 @@
+package dev.gcy.roamconnect;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Intent;
+import android.app.Dialog;
+import android.webkit.WebStorage;
+import android.graphics.drawable.ColorDrawable;
+import android.text.InputFilter;
+import android.view.MotionEvent;
+import android.view.ViewConfiguration;
+import android.view.Window;
+import android.view.WindowManager;
+import android.widget.Space;
+
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Message;
+import android.text.InputType;
+import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.inputmethod.EditorInfo;
+import android.webkit.CookieManager;
+import android.webkit.MimeTypeMap;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+import android.window.OnBackInvokedDispatcher;
+
+import java.util.ArrayList;
+import java.util.Locale;
+
+import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
+import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
+
+public final class MainActivity extends Activity {
+    private static final int SCAN = 1, UPLOAD = 2, GOOGLE = 3;
+    private ValueCallback<Uri[]> pendingFiles;
+    private static final int NAVY = 0xff081426, PANEL = 0xff10243b, MINT = 0xff53e4c0;
+    private static final int WHITE = 0xfff0f7ff, MUTED = 0xffa4bad0;
+    private DeviceStore store;
+    private String deviceName;
+    private String connectionStatus;
+    private boolean quickConnection;
+    private boolean authorizing;
+    private Dialog sheet;
+    private FrameLayout root;
+    private WebView web, popup;
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        store = new DeviceStore(getSharedPreferences("connections", MODE_PRIVATE));
+        root = new FrameLayout(this);
+        if (Build.VERSION.SDK_INT >= 35) {
+            root.setOnApplyWindowInsetsListener((v, insets) -> {
+                android.graphics.Insets edges = insets.getInsets(WindowInsets.Type.systemBars()
+                        | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                v.setPadding(edges.left, edges.top, edges.right, edges.bottom);
+                return WindowInsets.CONSUMED;
+            });
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::onBackPressed);
+        }
+        setContentView(root);
+        if (store.signedIn() && !store.local() && !GoogleLogin.present(this, store.email())) logout();
+        else home();
+    }
+
+    private void home() {
+        closeSheet();
+        closeWeb();
+        root.removeAllViews();
+        root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0xff102f43, NAVY, 0xff081221}));
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+        root.addView(scroll);
+        LinearLayout outer = column();
+        outer.setGravity(Gravity.CENTER_HORIZONTAL | (store.signedIn() ? Gravity.TOP : Gravity.CENTER_VERTICAL));
+        outer.setPadding(dp(20), dp(24), dp(20), dp(28));
+        scroll.addView(outer, MATCH_PARENT, WRAP_CONTENT);
+        LinearLayout content = column();
+        outer.addView(content, MATCH_PARENT, WRAP_CONTENT);
+        outer.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            int width = Math.min(dp(560), r - l - dp(40));
+            if (width > 0 && width != content.getLayoutParams().width) {
+                content.setLayoutParams(new LinearLayout.LayoutParams(width, WRAP_CONTENT));
+            }
+        });
+        if (store.signedIn()) dashboard(content);
+        else welcome(content);
+    }
+
+    private ImageView logo(int size) {
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.pi_roam);
+        logo.setBackground(round(Color.WHITE, size / 4));
+        logo.setClipToOutline(true);
+        logo.setLayoutParams(new LinearLayout.LayoutParams(dp(size), dp(size)));
+        return logo;
+    }
+
+    private void welcome(LinearLayout page) {
+        page.setGravity(Gravity.CENTER_HORIZONTAL);
+        page.addView(logo(60));
+        add(page, centered(getString(R.string.app_name), 28, WHITE, true), 12);
+        add(page, centered("随时连接你的电脑与 Agent", 15, MUTED, false), 6);
+        page.addView(new ConsoleArt(this, ConsoleArt.Kind.NETWORK, MINT), MATCH_PARENT, dp(219));
+        if (authorizing) {
+            add(page, centered("正在验证 Google 账号…", 16, MINT, false), 16);
+            return;
+        }
+        LinearLayout google = row();
+        google.setGravity(Gravity.CENTER);
+        google.setBackground(round(WHITE, 16));
+        google.setMinimumHeight(dp(54));
+        google.addView(new ConsoleArt(this, ConsoleArt.Kind.GOOGLE, NAVY), dp(23), dp(23));
+        google.addView(label("   使用 Google 账号登录", 16, NAVY, true));
+        google.setOnClickListener(v -> chooseAccount());
+        add(page, google, 12);
+        add(page, action("仅在本机使用", 0xff173048, MINT, v -> login(DeviceStore.LOCAL, "")), 12);
+        add(page, centered("设备列表按账号保存在本机。连接电脑时仍需 Pi 授权。", 12, MUTED, false), 22);
+    }
+
+    private void chooseAccount() {
+        if (!GoogleLogin.available(this)) { googleUnavailable(null); return; }
+        try {
+            startActivityForResult(GoogleLogin.choose(), GOOGLE);
+        } catch (ActivityNotFoundException | SecurityException e) {
+            googleUnavailable(null);
+        }
+    }
+
+    private void googleUnavailable(String email) {
+        authorizing = false;
+        home();
+        AlertDialog.Builder alert = new AlertDialog.Builder(this).setTitle("暂时无法验证 Google 账号")
+                .setNegativeButton("取消", null);
+        if (email != null) {
+            alert.setMessage("可以使用手机上已添加的 " + email + " 管理本机设备。此模式未通过 Google 在线验证，不会同步到其他手机。")
+                 .setPositiveButton("使用系统账号", (d, i) -> login("android:" + email.toLowerCase(Locale.ROOT), email));
+        } else {
+            alert.setMessage("请检查手机上的 Google 服务和已添加的账号，也可以先在本机使用。")
+                 .setPositiveButton("仅在本机使用", (d, i) -> login(DeviceStore.LOCAL, ""));
+        }
+        alert.show();
+    }
+
+    private void login(String profile, String email) {
+        authorizing = false;
+        store.login(profile, email);
+        home();
+    }
+
+    private void logout() {
+        closeSheet();
+        closeWeb();
+        root.removeAllViews();
+        root.addView(centered("正在退出…", 16, MUTED, false));
+        // Clear Pi's browser identity before the next account can open any device.
+        WebStorage.getInstance().deleteAllData();
+        CookieManager cookies = CookieManager.getInstance();
+        cookies.removeAllCookies(removed -> {
+            cookies.flush();
+            store.logout();
+            if (!isFinishing() && !isDestroyed()) home();
+        });
+    }
+
+    private void dashboard(LinearLayout page) {
+        LinearLayout brand = row();
+        brand.addView(logo(34));
+        brand.addView(label("  Pi remote", 19, WHITE, true), weight());
+        String badge = store.local() ? "本机" : store.email().substring(0,1).toUpperCase(Locale.ROOT);
+        TextView avatar = centered(badge, store.local() ? 13 : 17, MINT, true);
+        avatar.setBackground(round(0xff183c4d, 24));
+        avatar.setContentDescription("账号与设置");
+        avatar.setOnClickListener(v -> accountSheet());
+        brand.addView(avatar, dp(44), dp(44));
+        add(page, brand, 0);
+        int count = store.devices().size();
+        LinearLayout heading = row();
+        heading.addView(label("我的设备", 26, WHITE, true), weight());
+        if (count > 0) heading.addView(action("＋ 添加设备", 0xff163c46, MINT, v -> addDevice()));
+        add(page, heading, 34);
+        if (count == 0) {
+            LinearLayout empty = panel();
+            empty.addView(new ConsoleArt(this, ConsoleArt.Kind.NETWORK, MINT), MATCH_PARENT, dp(188));
+            add(empty, centered("添加第一台电脑", 21, WHITE, true), 6);
+            add(empty, centered("在电脑上打开 Pi Roam，扫描连接码\n或粘贴主机链接。", 14, MUTED, false), 9);
+            add(empty, action("＋ 添加设备", MINT, NAVY, v -> addDevice()), 26);
+            add(page, empty, 24);
+        } else {
+            add(page, label(count + " 台设备  ·  按最近打开排序", 13, MUTED, false), 6);
+            int index=0;
+            for (DeviceStore.Device device : store.devices()) {
+                add(page, card(device, index == 0), index++ == 0 ? 20 : 14);
+            }
+        }
+    }
+
+    private LinearLayout card(DeviceStore.Device device, boolean first) {
+        LinearLayout card = panel();
+        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                first ? new int[]{0xff154152,0xff10283e} : new int[]{0xff122a42,0xff0f2136});
+        bg.setCornerRadius(dp(20));
+        bg.setStroke(dp(1), first ? 0xff275a62 : 0xff1a344b);
+        card.setBackground(bg);
+        LinearLayout top = row();
+        ConsoleArt screen = new ConsoleArt(this, ConsoleArt.Kind.MONITOR, first ? MINT : 0xff9ac3ff);
+        screen.setPadding(dp(9),dp(9),dp(9),dp(9));
+        screen.setBackground(round(first ? 0xff18505b : 0xff1e3d5a, 14));
+        top.addView(screen, dp(48), dp(48));
+        LinearLayout text = column();
+        text.setPadding(dp(13),0,0,0);
+        TextView title = label(device.name, 19, WHITE, true);
+        title.setMaxLines(2);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        text.addView(title);
+        add(text, label(device.link.radius ? "Radius 中继" : device.link.authority, 13, MUTED, false), 3);
+        top.addView(text, weight());
+        TextView more = centered("•••", 16, MUTED, true);
+        more.setContentDescription("管理 " + device.name);
+        more.setOnClickListener(v -> deviceSheet(device));
+        top.addView(more, dp(44), dp(48));
+        card.addView(top);
+        LinearLayout bottom = row();
+        String when = lastOpened(device.opened);
+        bottom.addView(label(when, 12, MUTED, false), weight());
+        View.OnClickListener connect = v -> open(device.link, device.name);
+        bottom.addView(action("连接   ↗", first ? MINT : 0xff20435a, first ? NAVY : MINT, connect), dp(108), dp(48));
+        card.setOnClickListener(connect);
+        add(card, bottom, 19);
+        return card;
+    }
+
+    private static String lastOpened(long time) {
+        if (time == 0) return "已保存";
+        long minutes = (System.currentTimeMillis() - time) / 60000;
+        if (minutes < 1) return "刚刚打开";
+        if (minutes < 60) return minutes + " 分钟前打开";
+        if (minutes < 1440) return minutes / 60 + " 小时前打开";
+        return minutes / 1440 + " 天前打开";
+    }
+
+    private void accountSheet() {
+        LinearLayout body = sheet("账号与设置");
+        add(body, label(store.local() ? "本机模式" : store.email(), 18, WHITE, true), 6);
+        String mode = store.verified() ? "Google 已验证" : store.local() ? "未登录 Google" : "系统 Google 账号 · 未在线验证";
+        add(body, label(mode + "\n设备列表只保存在这部手机上。", 14, MUTED, false), 8);
+        add(body, action(store.local() ? "切换账号" : "退出登录", 0xff1d384f, MINT, v -> {
+            new AlertDialog.Builder(this).setTitle("退出当前控制台？")
+                    .setMessage("本机保留设备列表，但会清除 App 内的 Radius 和 Pi 登录状态。下次连接可能需要重新授权。")
+                    .setPositiveButton("退出", (d,i) -> logout()).setNegativeButton("取消",null).show();
+        }), 18);
+        showSheet();
+    }
+
+    private void deviceSheet(DeviceStore.Device device) {
+        LinearLayout body = sheet(device.name);
+        add(body, label(device.link.entry, 13, MUTED, false), 5);
+        add(body, action("修改设备名", 0xff1b344c, WHITE, v -> {
+            LinearLayout editor = sheet("修改设备名");
+            EditText name = nameInput(device.name);
+            add(editor, name, 12);
+            add(editor, action("保存", MINT, NAVY, ok -> {
+                String value = name.getText().toString().trim();
+                if (value.isEmpty()) { name.setError("请输入设备名"); return; }
+                store.rename(device, value);
+                home();
+            }), 18);
+            showSheet();
+        }), 20);
+        add(body, action("移除设备", 0xff392d3e, 0xffffacaa, v -> new AlertDialog.Builder(this)
+                .setTitle("移除“" + device.name + "”？")
+                .setMessage("仅从此控制台移除，不会删除电脑上的会话，也不会撤销访问权限。")
+                .setNegativeButton("取消",null).setPositiveButton("移除", (d,i) -> {
+                    store.remove(device);
+                    home();
+                }).show()), 10);
+        showSheet();
+    }
+
+    private void addDevice() {
+        LinearLayout body = sheet("添加设备");
+        add(body, label("点电脑左下角的二维码图标，在 Pi Remote 中生成快速连接码。",14,MUTED,false), 5);
+        choice(body, ConsoleArt.Kind.SCAN, "扫描二维码", "用相机扫描或从相册选择二维码图片", v -> scan());
+        choice(body, ConsoleArt.Kind.LINK, "填写链接", "粘贴 Radius 或 HTTPS 链接", v -> linkSheet());
+        showSheet();
+    }
+
+    private void choice(LinearLayout body, ConsoleArt.Kind kind, String title, String subtitle, View.OnClickListener click) {
+        LinearLayout line = row();
+        line.setPadding(dp(16),dp(16),dp(16),dp(16));
+        line.setBackground(round(0xff19354c,15));
+        line.addView(new ConsoleArt(this,kind,MINT),dp(28),dp(28));
+        LinearLayout text = column();
+        text.setPadding(dp(15),0,0,0);
+        text.addView(label(title,17,WHITE,true));
+        add(text,label(subtitle,13,MUTED,false),3);
+        line.addView(text,weight());
+        line.addView(label("›",24,MUTED,false));
+        line.setOnClickListener(click);
+        add(body,line,14);
+    }
+
+    private void linkSheet() {
+        LinearLayout body = sheet("填写链接");
+        EditText input = field("https://…");
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        input.setImeOptions(EditorInfo.IME_ACTION_GO | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        input.setOnEditorActionListener((v,id,key) -> {
+            if (id!=EditorInfo.IME_ACTION_GO) return false;
+            confirm(input.getText().toString());
+            return true;
+        });
+        add(body,input,12);
+        LinearLayout buttons = row();
+        buttons.addView(action("粘贴",0xff193b4f,MINT,v -> {
+            ClipData data = getSystemService(ClipboardManager.class).getPrimaryClip();
+            CharSequence value = data == null || data.getItemCount() == 0 ? null : data.getItemAt(0).getText();
+            if (TextUtils.isEmpty(value)) { toast("剪贴板里没有文本链接"); return; }
+            input.setText(value.toString().trim());
+            input.setSelection(0);
+        }),weight());
+        buttons.addView(new Space(this),dp(12),1);
+        buttons.addView(action("下一步",MINT,NAVY,v -> confirm(input.getText().toString())),weight());
+        add(body,buttons,18);
+        showSheet();
+    }
+
+    private EditText field(String hint) {
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint(hint);
+        input.setTextColor(WHITE);
+        input.setHintTextColor(MUTED);
+        input.setTextSize(16);
+        input.setSaveEnabled(false);
+        input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        input.setBackground(round(NAVY,12));
+        input.setPadding(dp(15),dp(14),dp(15),dp(14));
+        return input;
+    }
+
+    private EditText nameInput(String suggested) {
+        EditText edit = field("例如：书房 Mac");
+        edit.setFilters(new InputFilter[] { new InputFilter.LengthFilter(48) });
+        edit.setText(suggested);
+        edit.setSelectAllOnFocus(true);
+        return edit;
+    }
+
+    private void scan() {
+        closeSheet();
+        startActivityForResult(new Intent(this, ScanActivity.class), SCAN);
+    }
+
+    private void confirm(String raw) {
+        PiLink link = PiLink.parse(raw);
+        if (link == null) { toast("请输入完整的 HTTPS 链接，或重新扫码"); return; }
+        DeviceStore.Device saved = store.find(link.entry);
+        LinearLayout body = sheet(saved!=null ? "设备已添加" : link.entry == null ? "打开邀请" : "确认设备");
+        add(body,label(link.entry == null ? link.authority : link.entry,14,MUTED,false),6);
+        EditText name = nameInput(saved == null ? DeviceStore.suggestedName(link) : saved.name);
+        if (link.entry != null) {
+            add(body,label("设备名称",13,MUTED,false),19);
+            add(body,name,8);
+        }
+        String hint = link.entry == null ? "未识别到固定入口。请在加入后添加主机链接。" :
+                saved == null ? "请确认你信任这台电脑。只保存设备入口，不保存一次性登录码或邀请码。" : "这台电脑已在列表中，将使用本次链接打开。";
+        if (link.radius && "连接 Pi".equals(link.kind)) {
+            hint = "这是普通入口，可能需要登录 Radius。想直接进入，请改扫电脑上的「快速连接码」。";
+        }
+        add(body,label(hint,13,MUTED,false),12);
+        add(body,action(link.entry == null ? "在应用内打开" : saved == null ? "添加并连接" : "连接设备",MINT,NAVY,v -> {
+            String value = name.getText().toString().trim();
+            if (value.isEmpty()) { name.setError("请输入设备名");return; }
+            open(link, value);
+        }),18);
+        showSheet();
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request == GOOGLE && result == RESULT_OK && data != null) {
+            authorizing = true;
+            home();
+            GoogleLogin.verify(this, data, new GoogleLogin.Result() {
+                public void verified(String id, String email) { login("google:" + id, email); }
+                public void unavailable(String email) { googleUnavailable(email); }
+                public void cancelled() { authorizing = false; home(); }
+            });
+        }
+        if (request == SCAN && result == RESULT_OK && data != null && store.signedIn()) {
+            String raw = data.getStringExtra("scan");
+            PiLink.Quick quick = PiLink.quick(raw);
+            if (quick == null) {
+                PiLink link = PiLink.parse(raw);
+                if (link != null && link.radius && "连接 Pi".equals(link.kind) && link.entry != null) {
+                    LinearLayout body = sheet("这是普通入口码");
+                    add(body, label("这个码只包含地址，需要在手机登录 Radius。请在 Mac 的 Pi Remote → 连接设备 → 我的设备中点「生成快速连接码」，再扫新码。", 15, WHITE, false), 12);
+                    add(body, action("重新扫码", MINT, NAVY, v -> scan()), 20);
+                    add(body, action("仍用普通入口登录", 0xff193b4f, WHITE, v -> confirm(raw)), 10);
+                    showSheet();
+                } else confirm(raw);
+            } else {
+                DeviceStore.Device saved = store.find(quick.link.entry);
+                open(quick.link, saved == null ? quick.name : saved.name, true);
+            }
+        }
+        if (request == UPLOAD && pendingFiles != null) {
+            if (result != RESULT_OK || data == null) {
+                finishFiles(null);
+            } else if (data.getClipData() != null) {
+                ClipData selected = data.getClipData();
+                Uri[] files = new Uri[selected.getItemCount()];
+                for (int i = 0; i < files.length; i++) files[i] = selected.getItemAt(i).getUri();
+                finishFiles(files);
+            } else {
+                finishFiles(WebChromeClient.FileChooserParams.parseResult(result, data));
+            }
+        }
+    }
+
+    private void finishFiles(Uri[] files) {
+        ValueCallback<Uri[]> callback = pendingFiles;
+        pendingFiles = null;
+        if (callback != null) callback.onReceiveValue(files);
+    }
+
+    private void chooseFiles(WebChromeClient.FileChooserParams params) {
+        Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE);
+        ArrayList<String> types = new ArrayList<>();
+        for (String item : params.getAcceptTypes()) {
+            for (String token : item.split(",")) {
+                String type = token.trim().toLowerCase(Locale.ROOT);
+                if (type.startsWith(".")) type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(type.substring(1));
+                if (type != null && type.contains("/")) types.add(type);
+            }
+        }
+        picker.setType(types.size() == 1 ? types.get(0) : "*/*");
+        if (types.size() > 1) picker.putExtra(Intent.EXTRA_MIME_TYPES, types.toArray(new String[0]));
+        picker.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.getMode() == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE);
+        try {
+            startActivityForResult(picker, UPLOAD);
+        } catch (ActivityNotFoundException e) {
+            finishFiles(null);
+            toast("未找到系统文件选择器");
+        }
+    }
+
+    private LinearLayout sheet(String title) {
+        closeSheet();
+        sheet = new Dialog(this, android.R.style.Theme_Material_Dialog_NoActionBar);
+        Window window = sheet.getWindow();
+        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        window.setGravity(Gravity.BOTTOM);
+        window.setDimAmount(.58f);
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        sheet.setCanceledOnTouchOutside(true);
+        LinearLayout body = panel();
+        body.setPadding(dp(20),dp(15),dp(20),dp(26));
+        LinearLayout heading = row();
+        heading.addView(label(title,22,WHITE,true),weight());
+        TextView dismiss = centered("×",26,MUTED,false);
+        dismiss.setContentDescription("关闭");
+        dismiss.setOnClickListener(v -> closeSheet());
+        heading.addView(dismiss,dp(45),dp(45));
+        body.addView(heading);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(body,MATCH_PARENT,WRAP_CONTENT);
+        sheet.setContentView(scroll);
+        return body;
+    }
+
+    private void showSheet() {
+        sheet.show();
+        int width = Math.min(dp(560), getResources().getDisplayMetrics().widthPixels);
+        sheet.getWindow().setLayout(width, WRAP_CONTENT);
+    }
+
+    private void closeSheet() {
+        if (sheet != null) {
+            sheet.dismiss();
+            sheet = null;
+        }
+    }
+
+    private TextView centered(String value, int size, int color, boolean bold) {
+        TextView text = label(value,size,color,bold);
+        text.setGravity(Gravity.CENTER);
+        return text;
+    }
+
+    private void open(PiLink link, String name) {
+        open(link, name, false);
+    }
+
+    private void open(PiLink link, String name, boolean quick) {
+        closeSheet();
+        if (!quick) store.remember(link, name);
+        deviceName = name;
+        root.removeAllViews();
+        root.setBackgroundColor(NAVY);
+        quickConnection = quick;
+        connectionStatus = quick ? "正在打开短时授权" : link.kind;
+        web = addPage(link.radius || quick, false, quick ? link : null);
+        web.loadUrl(link.url);
+    }
+
+    private void controlMenu(WebView current, boolean child) {
+        LinearLayout body = sheet(deviceName);
+        add(body, label((quickConnection ? "快速连接 · " : "普通连接 · ") + connectionStatus, 14, MUTED, false), 6);
+        if (!child && (quickConnection || "Radius 登录页".equals(connectionStatus))) {
+            add(body, action("重新扫快速连接码", 0xff193b4f, WHITE, v -> { home(); scan(); }), 12);
+        }
+        if (current.canGoBack()) add(body,action("后退",0xff193b4f,WHITE,v -> {closeSheet();current.goBack();}),12);
+        if (child) add(body,action("关闭子窗口",0xff193b4f,WHITE,v -> {closeSheet();closePopup();}),14);
+        add(body,action("重新加载",0xff193b4f,WHITE,v -> {closeSheet();current.reload();}),12);
+        add(body,action("返回设备列表",MINT,NAVY,v -> home()),12);
+        showSheet();
+    }
+
+    private void addHandle(FrameLayout page, WebView browser, boolean child) {
+        TextView handle = centered("•••",14,WHITE,true);
+        handle.setContentDescription("设备菜单");
+        handle.setBackground(round(0xdc163449,20));
+        handle.setElevation(dp(4));
+        handle.setOnClickListener(v -> controlMenu(browser,child));
+        FrameLayout.LayoutParams pos = new FrameLayout.LayoutParams(dp(42), dp(39), Gravity.END | Gravity.TOP);
+        pos.setMargins(0,dp(90),dp(6),0);
+        page.addView(handle,pos);
+        int slop = ViewConfiguration.get(this).getScaledTouchSlop();
+        handle.setOnTouchListener(new View.OnTouchListener() {
+            float down;
+            int start;
+            boolean dragged;
+            @Override public boolean onTouch(View v, MotionEvent e) {
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        down=e.getRawY(); start=pos.topMargin; dragged=false; return true;
+                    case MotionEvent.ACTION_MOVE:
+                        int delta = Math.round(e.getRawY()-down);
+                        if (Math.abs(delta)>slop) dragged=true;
+                        if (dragged) {
+                            pos.topMargin = Math.max(0,Math.min(start+delta,page.getHeight()-v.getHeight()));
+                            v.setLayoutParams(pos);
+                        }
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                        if (!dragged) v.performClick();
+                        return true;
+                    default: return true;
+                }
+            }
+        });
+        page.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
+            if (b-t>pos.height && pos.topMargin+pos.height>b-t) {
+                pos.topMargin = b-t-pos.height;
+                handle.setLayoutParams(pos);
+            }
+        });
+    }
+
+    @SuppressWarnings("SetJavaScriptEnabled")
+    private WebView addPage(boolean radius, boolean child, PiLink pairing) {
+        FrameLayout page = new FrameLayout(this);
+        page.setBackgroundColor(NAVY);
+        root.addView(page);
+        WebView browser = new WebView(this);
+        browser.setSaveEnabled(false);
+        browser.setBackgroundColor(NAVY);
+        page.addView(browser, MATCH_PARENT, MATCH_PARENT);
+        ProgressBar progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        page.addView(progress, MATCH_PARENT, dp(2));
+        addHandle(page,browser,child);
+        WebSettings settings = browser.getSettings();
+        settings.setSupportMultipleWindows(!child);
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        CookieManager cookies = CookieManager.getInstance();
+        cookies.setAcceptCookie(true);
+        // Radius embeds the Pi on a separate origin inside its shell.
+        cookies.setAcceptThirdPartyCookies(browser, radius);
+        browser.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onCreateWindow(WebView view, boolean dialog, boolean userGesture, Message result) {
+                if (!userGesture || child || popup != null) return false;
+                popup = addPage(cookies.acceptThirdPartyCookies(view), true, null);
+                ((WebView.WebViewTransport) result.obj).setWebView(popup);
+                result.sendToTarget();
+                return true;
+            }
+
+            @Override public void onCloseWindow(WebView window) {
+                if (window == popup) { closeSheet(); closePopup(); }
+            }
+
+            @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                finishFiles(null);
+                pendingFiles = callback;
+                chooseFiles(params);
+                return true;
+            }
+
+            @Override public void onProgressChanged(WebView view, int value) {
+                progress.setProgress(value);
+                progress.setVisibility(value == 100 ? View.INVISIBLE : View.VISIBLE);
+            }
+        });
+        browser.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                if (!request.isForMainFrame()) return false;
+                Uri url = request.getUrl();
+                if ("https".equalsIgnoreCase(url.getScheme())) {
+                    if ("radius.earendil.com".equalsIgnoreCase(url.getHost())) {
+                        cookies.setAcceptThirdPartyCookies(view, true);
+                    }
+                    return false;
+                }
+                if ("about:blank".equals(url.toString())) return false;
+                toast("只支持 HTTPS 链接");
+                return true;
+            }
+
+            private boolean pairingPending = pairing != null;
+            private boolean sawSignIn;
+
+            @Override public void onPageFinished(WebView view, String url) {
+                if (web != view || view.getVisibility() != View.VISIBLE) return;
+                PiLink page = PiLink.parse(url);
+                if (page == null) return;
+                if (pairingPending) {
+                    connectionStatus = sawSignIn ? "已到 Pi 授权页" : page.radius ? "Radius 入口" :
+                            page.authority.equals(pairing.authority) ? "等待 Pi 授权" : "已跳转到其他站点";
+                }
+                if (pairingPending || page.radius) {
+                    view.evaluateJavascript("!!document.querySelector('input[type=email],input[autocomplete=email]') && document.body.innerText.includes('Enter Radius')", result -> {
+                        if (web == view && url.equals(view.getUrl()) && "true".equals(result)) {
+                            connectionStatus = "Radius 登录页";
+                        }
+                    });
+                }
+                if (!pairingPending) return;
+                if (!page.authority.equals(pairing.authority) || page.entry == null) return;
+                String path = Uri.parse(url).getPath();
+                if (!url.equals(page.entry) && !path.startsWith("/at/") && !"/".equals(path)) return;
+                if (!sawSignIn && url.equals(pairing.url)) return;
+                pairingPending = false;
+                connectionStatus = sawSignIn ? "已从 Pi 授权页返回" : "已打开主机入口";
+                store.remember(page, deviceName);
+                view.clearHistory();
+                cookies.flush();
+            }
+
+            @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
+                if (view.getVisibility() != View.VISIBLE) view.setVisibility(View.VISIBLE);
+                if (pairingPending) {
+                    String path = Uri.parse(url).getPath();
+                    if ("/_pi-roam/sign-in/radius/".equals(path) || "/_p4/sign-in/radius/".equals(path)) sawSignIn = true;
+                }
+            }
+
+            @Override public void onReceivedError(WebView view, WebResourceRequest req, WebResourceError error) {
+                if (req.isForMainFrame()) failed(view, "请检查网络、服务器地址和 HTTPS 证书。");
+            }
+
+            @Override public void onReceivedHttpError(WebView view, WebResourceRequest req, WebResourceResponse error) {
+                if (pairingPending && (view != web || isFinishing() || isDestroyed())) return;
+                if (req.isForMainFrame() && pairingPending && error.getStatusCode() >= 400 && error.getStatusCode() < 500) {
+                    view.setVisibility(View.INVISIBLE);
+                    new AlertDialog.Builder(MainActivity.this).setTitle("快速连接码不可用")
+                            .setMessage("请在电脑上重新生成快速连接码，然后马上扫码。")
+                            .setPositiveButton("重新扫码", (d, i) -> {
+                                home();
+                                startActivityForResult(new Intent(MainActivity.this, ScanActivity.class), SCAN);
+                            }).setNegativeButton("设备列表", (d, i) -> home()).setOnCancelListener(d -> home()).show();
+                } else if (req.isForMainFrame() && error.getStatusCode() >= 500) {
+                    failed(view, "服务器暂时不可用（" + error.getStatusCode() + "）");
+                }
+            }
+
+            private void failed(WebView view, String reason) {
+                if (view != (child ? popup : web) || isFinishing() || isDestroyed()) return;
+                // Chromium's error document prints the entire failed URL, including one-use fragments.
+                view.setVisibility(View.INVISIBLE);
+                new AlertDialog.Builder(MainActivity.this).setTitle("连接失败").setMessage(reason)
+                        .setPositiveButton("重试", (d, i) -> view.reload())
+                        .setNegativeButton(child ? "关闭" : "设备列表", (d, i) -> dismissPage())
+                        .setOnCancelListener(d -> dismissPage()).show();
+            }
+
+            private void dismissPage() {
+                if (child) closePopup();
+                else home();
+            }
+        });
+        return browser;
+    }
+
+    @Override public void onBackPressed() {
+        WebView current = popup != null ? popup : web;
+        if (current == null) super.onBackPressed();
+        else if (current.canGoBack()) current.goBack();
+        else if (popup != null) closePopup();
+        else home();
+    }
+
+    @Override protected void onPause() {
+        if (popup != null) popup.onPause();
+        if (web != null) {
+            web.onPause();
+            CookieManager.getInstance().flush();
+        }
+        super.onPause();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (web != null) web.onResume();
+        if (popup != null) popup.onResume();
+    }
+
+    private void closePopup() {
+        if (popup == null) return;
+        finishFiles(null);
+        FrameLayout page = (FrameLayout) popup.getParent();
+        root.removeView(page);
+        page.removeView(popup);
+        popup.destroy();
+        popup = null;
+    }
+
+    private void closeWeb() {
+        closePopup();
+        if (web == null) return;
+        finishFiles(null);
+        ((FrameLayout) web.getParent()).removeView(web);
+        web.destroy();
+        web = null;
+        CookieManager.getInstance().flush();
+    }
+
+    @Override protected void onDestroy() {
+        closeSheet();
+        closeWeb();
+        super.onDestroy();
+    }
+
+    private void toast(String message) { Toast.makeText(this, message, Toast.LENGTH_SHORT).show(); }
+    private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
+
+    private GradientDrawable round(int fill, int radius) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(fill);
+        bg.setCornerRadius(dp(radius));
+        return bg;
+    }
+
+    private LinearLayout column() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        return layout;
+    }
+
+    private LinearLayout panel() {
+        LinearLayout layout = column();
+        layout.setPadding(dp(18), dp(18), dp(18), dp(18));
+        layout.setBackground(round(PANEL, 22));
+        return layout;
+    }
+
+    private LinearLayout row() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setGravity(Gravity.CENTER_VERTICAL);
+        return layout;
+    }
+
+    private LinearLayout.LayoutParams weight() { return new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1); }
+
+    private void add(LinearLayout parent, View v, int margin) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT);
+        params.topMargin = dp(margin);
+        parent.addView(v, params);
+    }
+
+    private TextView label(String value, int size, int color, boolean bold) {
+        TextView text = new TextView(this);
+        text.setText(value);
+        text.setTextSize(size);
+        text.setTextColor(color);
+        text.setLineSpacing(dp(2), 1.08f);
+        if (bold) text.setTypeface(Typeface.DEFAULT_BOLD);
+        return text;
+    }
+
+    private Button action(String name, int fill, int color, View.OnClickListener click) {
+        Button btn = new Button(this);
+        btn.setText(name);
+        btn.setTextColor(color);
+        btn.setTextSize(fill == Color.TRANSPARENT ? 14 : 16);
+        btn.setAllCaps(false);
+        btn.setStateListAnimator(null);
+        btn.setMinWidth(dp(60));
+        btn.setMinHeight(dp(48));
+        btn.setPadding(dp(10), dp(9), dp(10), dp(9));
+        btn.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33ffffff), round(fill, 14), round(WHITE, 14)));
+        btn.setOnClickListener(click);
+        return btn;
+    }
+}

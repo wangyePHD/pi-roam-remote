@@ -1,0 +1,7 @@
+{
+	"name": "pi-roam-remote",
+	"version": "1.0.0",
+	"description": "用手机连接 Pi Roam，接续 Agent 会话，邀请他人协作。",
+	"title": "pi-roam-remote",
+	"requires": ["pi.coding", "pi.sessions", "pi.harness", "pi.sign-in", "pi.chrome"]
+}

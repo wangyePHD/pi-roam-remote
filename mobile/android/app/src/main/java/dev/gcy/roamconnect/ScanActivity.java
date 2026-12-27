@@ -1,0 +1,283 @@
+package dev.gcy.roamconnect;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.content.pm.PackageManager;
+import android.graphics.ImageFormat;
+import android.graphics.Matrix;
+import android.graphics.SurfaceTexture;
+import android.hardware.Camera;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Build;
+import android.provider.MediaStore;
+import android.provider.Settings;
+import android.view.Gravity;
+import android.view.TextureView;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
+import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
+
+@SuppressWarnings("deprecation")
+public final class ScanActivity extends Activity implements TextureView.SurfaceTextureListener {
+    private final ExecutorService decoder = Executors.newSingleThreadExecutor();
+    private TextureView preview;
+    private final QrFrame sequence = new QrFrame();
+    private TextView hint;
+    private Camera camera;
+    private static final int PICK_PHOTO = 2;
+    private boolean active, readingPhoto;
+    private int width, height, rotation;
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        FrameLayout root = new FrameLayout(this);
+        preview = new TextureView(this);
+        preview.setSurfaceTextureListener(this);
+        root.addView(preview);
+        int pad = Math.round(32 * getResources().getDisplayMetrics().density);
+        preview.setOnClickListener(v -> focus());
+        hint = new TextView(this);
+        hint.setText(sequence.progress());
+        hint.setTextColor(0xffffffff);
+        hint.setBackgroundColor(0xbb081426);
+        hint.setGravity(Gravity.CENTER);
+        hint.setTextSize(17);
+        hint.setPadding(pad, pad * 2, pad, pad);
+        root.addView(hint, MATCH_PARENT, WRAP_CONTENT);
+        Button cancel = new Button(this);
+        cancel.setText("返回首页");
+        cancel.setTextColor(0xff53e4c0);
+        cancel.setBackgroundColor(0xdd081426);
+        cancel.setPadding(pad, pad, pad, 2 * pad);
+        cancel.setOnClickListener(v -> finish());
+        Button album = new Button(this);
+        album.setText("从相册选择");
+        album.setTextColor(0xff081426);
+        album.setBackgroundColor(0xff53e4c0);
+        album.setPadding(pad / 2, pad, pad / 2, 2 * pad);
+        album.setOnClickListener(v -> choosePhoto());
+        LinearLayout actions = new LinearLayout(this);
+        actions.addView(cancel, new LinearLayout.LayoutParams(0, MATCH_PARENT, 1));
+        actions.addView(album, new LinearLayout.LayoutParams(0, MATCH_PARENT, 1));
+        root.addView(actions, new FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM));
+        setContentView(root);
+        if (!permitted() && state == null) requestPermissions(new String[] { Manifest.permission.CAMERA }, 1);
+    }
+
+    private void choosePhoto() {
+        if (readingPhoto) return;
+        Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
+        if (Build.VERSION.SDK_INT >= 33) {
+            Intent photos = new Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*");
+            if (photos.resolveActivity(getPackageManager()) != null) pick = photos;
+        }
+        stop();
+        startActivityForResult(pick, PICK_PHOTO);
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != PICK_PHOTO || result != RESULT_OK || data == null || data.getData() == null) return;
+        readingPhoto = true;
+        hint.setText("正在识别图片…");
+        decoder.execute(() -> {
+            String code = decodePhoto(data.getData());
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                readingPhoto = false;
+                if (code != null && (PiLink.quick(code) != null || PiLink.parse(code) != null)) {
+                    complete(code);
+                    return;
+                }
+                hint.setText(code != null && code.startsWith("pi-remote:part:")
+                        ? "这是动态码的一帧，请改选静态码图片或直接扫码"
+                        : "未识别到 Pi 连接码，请选择包含完整二维码的图片");
+                start();
+            });
+        });
+    }
+
+    private String decodePhoto(Uri uri) {
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inJustDecodeBounds = true;
+        try {
+            try (InputStream input = getContentResolver().openInputStream(uri)) {
+                BitmapFactory.decodeStream(input, null, options);
+            }
+            options.inJustDecodeBounds = false;
+            options.inSampleSize = 1;
+            while (Math.max(options.outWidth, options.outHeight) / options.inSampleSize > 3072) options.inSampleSize *= 2;
+            try (InputStream input = getContentResolver().openInputStream(uri)) {
+                Bitmap image = BitmapFactory.decodeStream(input, null, options);
+                if (image == null) return null;
+                int w = image.getWidth(), h = image.getHeight();
+                int[] pixels = new int[w * h];
+                image.getPixels(pixels, 0, w, 0, 0, w, h);
+                image.recycle();
+                return QrFrame.photo(pixels, w, h);
+            }
+        } catch (IOException | SecurityException error) {
+            return null;
+        }
+    }
+
+    private void complete(String code) {
+        setResult(RESULT_OK, new Intent().putExtra("scan", code));
+        finish();
+    }
+
+    private boolean permitted() {
+        return checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] names, int[] grants) {
+        super.onRequestPermissionsResult(code, names, grants);
+        if (permitted()) start();
+        else showCameraSettings();
+    }
+
+    private void showCameraSettings() {
+        hint.setText("可从相册选择图片，或点这里开启相机权限");
+        hint.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:" + getPackageName()))));
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        active = true;
+        if (!readingPhoto && !permitted()) showCameraSettings();
+        start();
+    }
+
+    private void start() {
+        if (!active || readingPhoto || isFinishing() || camera != null || !preview.isAvailable() || !permitted()) return;
+        if (hint.hasOnClickListeners()) {
+            hint.setOnClickListener(null);
+            hint.setText(sequence.progress());
+        }
+        try {
+            Camera.CameraInfo info = new Camera.CameraInfo();
+            int id = 0;
+            for (int i = 0; i < Camera.getNumberOfCameras(); i++) {
+                Camera.getCameraInfo(i, info);
+                if (info.facing == Camera.CameraInfo.CAMERA_FACING_BACK) { id = i; break; }
+            }
+            Camera.getCameraInfo(id, info);
+            camera = Camera.open(id);
+            int display = getWindowManager().getDefaultDisplay().getRotation() * 90;
+            rotation = info.facing == Camera.CameraInfo.CAMERA_FACING_FRONT
+                    ? (720 - info.orientation - display) % 360 : (info.orientation - display + 360) % 360;
+            Camera.Parameters params = camera.getParameters();
+            Camera.Size best = params.getPreviewSize();
+            for (Camera.Size s : params.getSupportedPreviewSizes()) {
+                if (Math.abs(s.width - 1920) + Math.abs(s.height - 1080)
+                        < Math.abs(best.width - 1920) + Math.abs(best.height - 1080)) best = s;
+            }
+            width = best.width;
+            height = best.height;
+            params.setPreviewSize(width, height);
+            params.setPreviewFormat(ImageFormat.NV21);
+            if (params.getSupportedFocusModes().contains(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE)) {
+                params.setFocusMode(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE);
+            }
+            camera.setParameters(params);
+            camera.setDisplayOrientation(rotation);
+            fit();
+            camera.setPreviewTexture(preview.getSurfaceTexture());
+            camera.setErrorCallback((code, source) -> { if (camera == source) unavailable(); });
+            camera.startPreview();
+            camera.setOneShotPreviewCallback(this::decode);
+        } catch (IOException | RuntimeException e) {
+            unavailable();
+        }
+    }
+
+    private void focus() {
+        if (camera == null) return;
+        try {
+            camera.cancelAutoFocus();
+            camera.autoFocus((ok, source) -> {
+                if (camera == source) preview.postDelayed(() -> {
+                    if (camera == source) source.cancelAutoFocus();
+                }, 1200);
+            });
+        } catch (RuntimeException unavailable) {
+            hint.setText("请稍微拉远手机，拍清完整二维码");
+        }
+    }
+
+    private void fit() {
+        if (camera == null) return;
+        float aspect = rotation % 180 == 0 ? (float) width / height : (float) height / width;
+        int w = preview.getWidth(), h = preview.getHeight();
+        float ratio = aspect * h / w;
+        Matrix transform = new Matrix();
+        transform.setScale(Math.max(1f, ratio), Math.max(1f, 1f / ratio), w / 2f, h / 2f);
+        preview.setTransform(transform);
+    }
+
+    private void decode(byte[] frame, Camera source) {
+        if (camera != source) return;
+        int w = width, h = height;
+        decoder.execute(() -> {
+            String text = QrFrame.decode(frame, w, h);
+            runOnUiThread(() -> {
+                if (source != camera) return;
+                String code = text == null ? null : sequence.accept(text);
+                if (code == null) {
+                    if (text != null) hint.setText(sequence.progress());
+                    source.setOneShotPreviewCallback(this::decode);
+                } else {
+                    complete(code);
+                }
+            });
+        });
+    }
+
+    private void unavailable() {
+        stop();
+        new AlertDialog.Builder(this).setTitle("无法打开相机").setMessage("请检查相机是否被占用，或从相册选择二维码。")
+                .setNeutralButton("从相册选择", (d, i) -> choosePhoto())
+                .setPositiveButton("重试", (d, i) -> start()).setNegativeButton("返回首页", (d, i) -> finish())
+                .setOnCancelListener(d -> finish()).show();
+    }
+
+    private void stop() {
+        if (camera != null) {
+            camera.release();
+            camera = null;
+        }
+    }
+
+    @Override protected void onPause() {
+        active = false;
+        stop();
+        super.onPause();
+    }
+
+    @Override protected void onDestroy() {
+        decoder.shutdownNow();
+        super.onDestroy();
+    }
+
+    @Override public void onSurfaceTextureAvailable(SurfaceTexture s, int w, int h) { start(); }
+    @Override public void onSurfaceTextureSizeChanged(SurfaceTexture s, int w, int h) { fit(); }
+    @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture s) { stop(); return true; }
+    @Override public void onSurfaceTextureUpdated(SurfaceTexture s) {}
+}
