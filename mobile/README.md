@@ -4,6 +4,8 @@
 
 ## 安装和升级
 
+> 本分支的 **Android 平板版** 请看 [Pi Remote Pad 1.1.0](TABLET.md)。以下为上游手机端说明。
+
 - **Android 8 及以上**：安装 `../output/mobile/Pi-remote-Android.apk`。同一签名的旧版本可直接覆盖升级，不用先卸载。旧版保存的入口自动带入升级后首次进入的控制台。
 - **iPhone / iPad，iOS 16 及以上**：用 Xcode 打开 `ios/RoamConnect.xcodeproj`，选择自己的 Team 和 Bundle Identifier 后签名。详见 [iOS 说明](ios/README.md)。旧版入口迁入本机模式。`Pi-remote-iOS-arm64-unsigned.app.zip` 是未签名的编译产物，不能传到手机直接安装。
 - **电脑端**：点击 Pi Roam 左下角「收起侧边栏」右边的二维码图标，或在应用切换器中搜索 **Pi Remote**。在其他主机部署时，请参考 [Mac 插件说明](../README.md)。

@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.wangye.piremote.pad.test">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
+    <application android:label="Pad local tests" />
+    <instrumentation android:name="dev.gcy.roamconnect.TabletTest" android:targetPackage="dev.wangye.piremote.pad" />
+</manifest>

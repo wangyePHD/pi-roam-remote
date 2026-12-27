@@ -6,3 +6,6 @@
 *.apk
 *.idsig
 .DS_Store
+
+**/.build-pad/
+*.pass

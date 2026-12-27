@@ -17,6 +17,9 @@ import android.os.Build;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.view.Gravity;
+import android.view.View;
+import android.view.WindowInsets;
+import android.hardware.display.DisplayManager;
 import android.view.TextureView;
 import android.view.WindowManager;
 import android.widget.Button;
@@ -41,7 +44,18 @@ public final class ScanActivity extends Activity implements TextureView.SurfaceT
     private Camera camera;
     private static final int PICK_PHOTO = 2;
     private boolean active, readingPhoto;
-    private int width, height, rotation;
+    private int width, height, rotation, lastRotation;
+    private boolean tablet;
+    private final DisplayManager.DisplayListener rotationListener = new DisplayManager.DisplayListener() {
+        @Override public void onDisplayAdded(int id) {}
+        @Override public void onDisplayRemoved(int id) {}
+        @Override public void onDisplayChanged(int id) {
+            if (camera != null && lastRotation != getWindowManager().getDefaultDisplay().getRotation()) {
+                stop();
+                start();
+            }
+        }
+    };
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -76,8 +90,74 @@ public final class ScanActivity extends Activity implements TextureView.SurfaceT
         actions.addView(cancel, new LinearLayout.LayoutParams(0, MATCH_PARENT, 1));
         actions.addView(album, new LinearLayout.LayoutParams(0, MATCH_PARENT, 1));
         root.addView(actions, new FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM));
-        setContentView(root);
+        tablet = "dev.wangye.piremote.pad".equals(getPackageName());
+        if (tablet) {
+            root.removeAllViews();
+            actions.removeAllViews();
+            setContentView(new ScanPanel(cancel, album));
+        } else setContentView(root);
         if (!permitted() && state == null) requestPermissions(new String[] { Manifest.permission.CAMERA }, 1);
+    }
+
+    /** A square crop matches QrFrame.decode. Never place controls over the QR image. */
+    private final class ScanPanel extends FrameLayout {
+        final LinearLayout tools;
+        private final float density;
+        private int dp(int n) { return Math.round(n*density); }
+
+        ScanPanel(Button cancel, Button album) {
+            super(ScanActivity.this);
+            density = getResources().getDisplayMetrics().density;
+            setBackgroundColor(0xff081426);
+            addView(preview,new LayoutParams(1,1,Gravity.CENTER));
+            tools = new LinearLayout(getContext());
+            tools.setGravity(Gravity.CENTER);
+            tools.setOrientation(LinearLayout.VERTICAL);
+            tools.setPadding(dp(16),dp(8),dp(16),dp(8));
+            hint.setPadding(0,dp(6),0,dp(14));
+            hint.setTextSize(16);
+            tools.addView(hint,MATCH_PARENT,WRAP_CONTENT);
+            for (Button b : new Button[]{album,cancel}) {
+                b.setPadding(dp(10),dp(8),dp(10),dp(8));
+                b.setMinHeight(dp(48));
+                android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
+                shape.setColor(b == album ? 0xff53e4c0 : 0xff163249);
+                shape.setCornerRadius(dp(14));
+                b.setBackground(shape);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT);
+                lp.topMargin=dp(8);
+                tools.addView(b,lp);
+            }
+            android.widget.ScrollView scroll = new android.widget.ScrollView(getContext());
+            scroll.setFillViewport(true);
+            scroll.addView(tools,MATCH_PARENT,WRAP_CONTENT);
+            addView(scroll,new LayoutParams(MATCH_PARENT,WRAP_CONTENT));
+            if (Build.VERSION.SDK_INT >= 35) setOnApplyWindowInsetsListener((v,insets) -> {
+                android.graphics.Insets edges = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                setPadding(edges.left,edges.top,edges.right,edges.bottom);
+                return WindowInsets.CONSUMED;
+            });
+        }
+
+        @Override protected void onMeasure(int ws, int hs) {
+            int w = Math.max(1,MeasureSpec.getSize(ws)-getPaddingLeft()-getPaddingRight());
+            int h = Math.max(1,MeasureSpec.getSize(hs)-getPaddingTop()-getPaddingBottom());
+            boolean side = PadLayout.scanSide(Math.round(w/density),Math.round(h/density));
+            LayoutParams controls = (LayoutParams)getChildAt(1).getLayoutParams();
+            controls.width = side ? Math.min(dp(340),w/3) : Math.min(w,dp(500));
+            controls.height = side ? h : Math.min(h/2,dp(218));
+            controls.gravity = side ? Gravity.RIGHT | Gravity.CENTER_VERTICAL : Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+            LayoutParams image = (LayoutParams)preview.getLayoutParams();
+            image.rightMargin = side ? controls.width : 0;
+            image.bottomMargin = side ? 0 : controls.height;
+            image.gravity = Gravity.LEFT | Gravity.TOP;
+            int areaW = w-image.rightMargin, areaH = h-image.bottomMargin;
+            int size = Math.max(1,Math.min(areaW,areaH)-dp(24));
+            image.width = image.height = size;
+            image.leftMargin=(areaW-size)/2;
+            image.topMargin=(areaH-size)/2;
+            super.onMeasure(ws,hs);
+        }
     }
 
     private void choosePhoto() {
@@ -88,7 +168,11 @@ public final class ScanActivity extends Activity implements TextureView.SurfaceT
             if (photos.resolveActivity(getPackageManager()) != null) pick = photos;
         }
         stop();
-        startActivityForResult(pick, PICK_PHOTO);
+        try { startActivityForResult(pick, PICK_PHOTO); }
+        catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
+            hint.setText("未找到可用的相册，请用相机扫码");
+            start();
+        }
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
@@ -161,6 +245,7 @@ public final class ScanActivity extends Activity implements TextureView.SurfaceT
     @Override protected void onResume() {
         super.onResume();
         active = true;
+        if (tablet) getSystemService(DisplayManager.class).registerDisplayListener(rotationListener,null);
         if (!readingPhoto && !permitted()) showCameraSettings();
         start();
     }
@@ -180,7 +265,8 @@ public final class ScanActivity extends Activity implements TextureView.SurfaceT
             }
             Camera.getCameraInfo(id, info);
             camera = Camera.open(id);
-            int display = getWindowManager().getDefaultDisplay().getRotation() * 90;
+            lastRotation = getWindowManager().getDefaultDisplay().getRotation();
+            int display = lastRotation * 90;
             rotation = info.facing == Camera.CameraInfo.CAMERA_FACING_FRONT
                     ? (720 - info.orientation - display) % 360 : (info.orientation - display + 360) % 360;
             Camera.Parameters params = camera.getParameters();
@@ -218,7 +304,7 @@ public final class ScanActivity extends Activity implements TextureView.SurfaceT
                 }, 1200);
             });
         } catch (RuntimeException unavailable) {
-            hint.setText("请稍微拉远手机，拍清完整二维码");
+            hint.setText("请稍微拉远设备，拍清完整二维码");
         }
     }
 
@@ -226,6 +312,7 @@ public final class ScanActivity extends Activity implements TextureView.SurfaceT
         if (camera == null) return;
         float aspect = rotation % 180 == 0 ? (float) width / height : (float) height / width;
         int w = preview.getWidth(), h = preview.getHeight();
+        if (w < 1 || h < 1) return;
         float ratio = aspect * h / w;
         Matrix transform = new Matrix();
         transform.setScale(Math.max(1f, ratio), Math.max(1f, 1f / ratio), w / 2f, h / 2f);
@@ -267,6 +354,7 @@ public final class ScanActivity extends Activity implements TextureView.SurfaceT
 
     @Override protected void onPause() {
         active = false;
+        if (tablet) getSystemService(DisplayManager.class).unregisterDisplayListener(rotationListener);
         stop();
         super.onPause();
     }

@@ -1,6 +1,8 @@
 # pi-roam-remote
 
-> **Pi Roam 1.10 兼容分支** · Fork 自 [gcy-hub/pi-roam-remote V1.0](https://github.com/gcy-hub/pi-roam-remote/tree/1b474998b526a0153490d871184b7120c0c8b2cf)。主机插件只将 Pi Roam 的 peer 版本范围改为 `^1.10.0`，运行代码和移动端保持上游原样。安装此版本用 `pi-roam plugin install git:github.com/wangyePHD/pi-roam-remote@main`，或按 [插件合集](https://github.com/wangyePHD/pi-roam-plugins) 安装已验证的固定提交。下文为上游原说明，勿重复安装两个来源。移动端发布包由上游提供。
+> **Pi Roam 1.10 兼容分支 · Pi Remote Pad 1.1.0** · Fork 自 [gcy-hub/pi-roam-remote V1.0](https://github.com/gcy-hub/pi-roam-remote/tree/1b474998b526a0153490d871184b7120c0c8b2cf)。主机插件只将 Pi Roam 的 peer 版本范围改为 `^1.10.0`，未改主机运行代码。Android 新增独立平板版，手机端保留原包名和构建入口。安装主机插件请按[插件合集](https://github.com/wangyePHD/pi-roam-plugins)使用固定提交，勿重复安装两个来源。
+
+**安卓平板**：[Pi Remote Pad 使用、构建与测试](mobile/TABLET.md) · 自适应双栏、横屏扫码、会话工具栏、专注模式与字号调节。平板客户端版本独立于主机插件 1.0.0。下方 Android 1.0.0 下载指向上游手机版。
 
 **在手机上继续操作 Mac 上的 Pi Roam 会话。** 扫码添加电脑，在应用内查看回复、发送消息、处理请求或停止任务。电脑继续使用原有模型和工具配置，手机不用填写模型密钥。
 
