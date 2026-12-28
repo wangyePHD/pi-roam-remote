@@ -57,6 +57,13 @@ final class PiLink {
         }
     }
 
+    /** Only a canonical shell URL is eligible for unattended startup.
+     * Never auto-open an arbitrary URL, __grant, invite or sign-in link. */
+    boolean regularEntry() {
+        return radius && authority.equals("radius.earendil.com") && url.equals(entry)
+                && serverPath(URI.create(url).getRawPath(), true) != null;
+    }
+
     private PiLink(URI uri) {
         authority = uri.getRawAuthority().toLowerCase(Locale.ROOT);
         String origin = "https://" + authority;
@@ -93,7 +100,7 @@ final class PiLink {
             Matcher parts = SERVER.matcher(base.getPath());
             if (!parts.matches() || !validPart(parts.group(1)) || !validPart(parts.group(2))) return null;
             String org = parts.group(1).toLowerCase(Locale.ROOT);
-            if (org.equals("link") || org.equals("join") || org.equals("invite")) return null;
+            if (org.equals("forward") || org.equals("open") || org.equals("__grant") || org.equals("link") || org.equals("join") || org.equals("invite")) return null;
             return match.group();
         } catch (URISyntaxException e) {
             return null;
@@ -101,7 +108,8 @@ final class PiLink {
     }
 
     private static boolean validPart(String value) {
-        return !value.equals(".") && !value.equals("..") && !value.contains("\\")
+        return !value.trim().isEmpty() && !value.contains("%") && !value.contains("&")
+                && !value.matches(".*[\\p{Cntrl}].*") && !value.equals(".") && !value.equals("..") && !value.contains("\\")
                 && !value.contains("?") && !value.contains("#") && !value.equals("_pi-roam") && !value.equals("_p4");
     }
 }

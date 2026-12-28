@@ -51,6 +51,16 @@ public final class PiLinkTest {
             if (PiLink.parse(bad) != null) throw new AssertionError(bad);
             cases++;
         }
+        if (!PiLink.parse(SERVER).regularEntry()) throw new AssertionError("saved shell");
+        for (String candidate : new String[]{SERVER+"?token=x", SERVER+"#auth=y",SERVER+"/_pi-roam/sign-in/link/x",
+                RELAY, RELAY+"#roam-entry=/pi/x/y","https://example.rdtun.com/__grant?token=test",
+                RADIUS+"/pi/%6aoin/demo", RADIUS+"/pi/link/demo", RADIUS+"/pi/forward/demo",
+                RADIUS+"/pi/org/%0a", RADIUS+"/pi/org/test%2Fx", RADIUS+"/pi/open/demo",
+                RADIUS+":444/pi/org/server","https://not-radius.example.test/"}) {
+            PiLink parsed = PiLink.parse(candidate);
+            if (parsed != null && parsed.regularEntry()) throw new AssertionError("unsafe startup: "+candidate);
+            cases++;
+        }
         String prefix = "pi-remote:open:Mac%20%E4%B9%A6%E6%88%BF\n";
         String grant = "https://studio.example.test/open?code=fixture%2B1#route=test";
         PiLink.Quick quick = PiLink.quick(prefix + grant);

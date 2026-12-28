@@ -21,20 +21,21 @@ import {
 	useWorkspace,
 } from "@earendil-works/pi-roam/v1/web";
 import { pageSignIn, SignInAnotherDevice } from "@earendil-works/pi-roam/v1/web/sign-in";
-import { PublicAddressPartsAt } from "@earendil-works/pi-roam/v1/web/things";
+
 import { useState } from "react";
 import { Connections, feeds } from "./contract.ts";
-import { QuickConnection } from "./pairing.tsx";
+import { QuickConnection, RegularConnection } from "./pairing.tsx";
 import s from "./screen.module.css";
 import { Collaborate } from "./sharing.tsx";
 
-const scopes = { my: "我的手机", session: "共享单个会话", pi: "共享整台 Pi" };
+const scopes = { my: "手机与平板", session: "共享单个会话", pi: "共享整台 Pi" };
 const filters = { recent: "最近", working: "运行中", waiting: "等我回复", failed: "失败" };
 function go(id: WorkspaceId) {
 	navigate(`/at/w/${encodeURIComponent(id)}?app=${CodingApp}`);
 }
 
 function PairPhone() {
+	const [quick, selectQuick] = useState(false);
 	const me = useMe();
 	const address = useHeld(PublicBase, {}, ["host"]);
 	const direct =
@@ -46,14 +47,16 @@ function PairPhone() {
 			<h2 className={s.title}>添加设备</h2>
 			{me?.kind === "person" && me.owner ? (
 				<>
-					<p className={s.note}>
-						在 Global → Radius 开启 Remote access，确认 Online。用 Pi remote 的「扫描二维码」对准易扫码。
-					</p>
-					<QuickConnection />
-					<details>
-						<summary>普通入口 · 需登录 Radius</summary>
-						<PublicAddressPartsAt slot="device" />
-					</details>
+					<fieldset className={s.filters} aria-label="连接方式">
+						<button type="button" data-regular-mode="" aria-pressed={!quick} onClick={() => selectQuick(false)}>
+							常用设备
+						</button>
+						<button type="button" data-quick-mode="" aria-pressed={quick} onClick={() => selectQuick(true)}>
+							临时连接
+						</button>
+					</fieldset>
+					<p className={s.note}>请保持 Mac 联网，确认 Global → Radius 中的远程访问为 Online。</p>
+					{quick ? <QuickConnection /> : <RegularConnection />}
 				</>
 			) : (
 				<p>请使用自己的账号登录，或请主机所有者发送协作邀请。</p>

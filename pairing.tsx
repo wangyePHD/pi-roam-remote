@@ -1,9 +1,11 @@
+import { PublicBase } from "@earendil-works/pi-roam/v1";
 import { plugin, useAction, useHeld, usePageSlot } from "@earendil-works/pi-roam/v1/web";
 import { pageSignIn } from "@earendil-works/pi-roam/v1/web/sign-in";
-import { QrCode } from "@earendil-works/pi-roam/v1/web/things";
+import { PublicAddressPartsAt, QrCode } from "@earendil-works/pi-roam/v1/web/things";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { QuickPair } from "./contract.ts";
 import { connect } from "./plugin.ts";
+import { regularEntry } from "./regular.ts";
 import s from "./screen.module.css";
 
 function QuickCode({ code, preview, until }: { code: string; preview: boolean; until: number }) {
@@ -68,7 +70,27 @@ function Countdown({ until }: { until: number }) {
 	);
 }
 
-export function QuickConnection({ preview = false }: { preview?: boolean }) {
+export function RegularConnection({ preview = false }: { preview?: boolean }) {
+	const base = useHeld(PublicBase, {}, ["base"]);
+	const entry = regularEntry(base.kind === "ready" ? base.held.data.base : null);
+	if (!entry)
+		return preview ? <span>点击 Pi Remote 查看常用设备与临时连接</span> : <PublicAddressPartsAt slot="device" />;
+	return (
+		<div className={preview ? s.preview : undefined} data-regular-pair="">
+			<strong>常用设备 · 手机和平板各扫一次</strong>
+			<div className={s.code}>
+				<QrCode label="Radius 常用设备入口" text={entry} />
+			</div>
+			<span className={preview ? undefined : s.note}>
+				只含设备地址，不含登录凭据。首次请登录同一个 Radius 账号。
+				{preview
+					? "点击图标可切换到临时连接。"
+					: "旧版提示「普通入口」时请选择「仍用普通入口登录」。以后点设备卡片；账号失效时在本机重新登录即可。"}
+			</span>
+		</div>
+	);
+}
+export function QuickConnection() {
 	const hold = useHeld(QuickPair, {}, []);
 	const { run } = useAction();
 	const [here] = useState(pageSignIn);
@@ -76,7 +98,7 @@ export function QuickConnection({ preview = false }: { preview?: boolean }) {
 	const [message, setMessage] = useState("");
 	const ready = hold.kind === "ready" ? hold.held : null;
 	const active = until > Date.now();
-	const [show, setShow] = useState(preview || active || pending);
+	const [show, setShow] = useState(active || pending);
 	const issue = useCallback(async () => {
 		if (!ready || pending) return;
 		setMessage("");
@@ -94,26 +116,13 @@ export function QuickConnection({ preview = false }: { preview?: boolean }) {
 	useEffect(() => {
 		if (show && ready && !active && !pending && !message) void issue();
 	}, [show, ready, active, pending, message, issue]);
-	if (preview)
-		return (
-			<div data-quick-preview="" className={s.preview}>
-				<div className={s.previewHeading}>
-					<strong>Pi Remote · 仅供本人扫码</strong>
-					{active && <Countdown until={until} />}
-				</div>
-				{ready && active ? (
-					<QuickCode key={until} until={until} code={code} preview />
-				) : (
-					<span>
-						{message || (hold.kind === "loading" || ready ? "正在生成快速连接码…" : "暂时无法获取快速连接码")}
-					</span>
-				)}
-			</div>
-		);
 	if (!ready) return null;
 	return (
 		<div data-quick-pair="">
-			<p>仅供本人使用。扫码即以所有者身份操作这台 Pi，请勿转发或共享。收起不会撤销授权。</p>
+			<p>
+				短时授权，仅供本人临时使用。扫码即以所有者身份操作这台
+				Pi，请勿转发。二维码约一分钟有效，不能用于自动续期。收起不会立即撤销授权。
+			</p>
 			{active ? (
 				<>
 					<QuickCode key={until} until={until} code={code} preview={false} />

@@ -53,6 +53,11 @@ final class WebController: UIViewController, WKNavigationDelegate, WKUIDelegate 
             UIAction(title: "刷新", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
                 self?.reloadPage()
             },
+            UIAction(title: "从已保存的入口重连", image: UIImage(systemName: "link"),
+                     attributes: link.entry == nil ? .disabled : []) { [weak self] _ in
+                guard let self, let entry = self.link.entry else { return }
+                self.web.load(URLRequest(url: entry))
+            },
             UIAction(title: "网页后退", image: UIImage(systemName: "chevron.backward")) { [weak self] _ in
                 self?.web.goBack()
             }
@@ -127,7 +132,7 @@ final class WebController: UIViewController, WKNavigationDelegate, WKUIDelegate 
            let http = response.response as? HTTPURLResponse, http.statusCode >= 400 {
             decisionHandler(.cancel)
             setLoading(false)
-            alert("快速连接失败", "请确认电脑在线，重新生成快速连接码后立即扫码。", actions: [
+            alert("快速连接失败", "请确认电脑在线。为方便以后重连，请改扫「常用设备」入口，并在本机登录 Radius。", actions: [
                 UIAlertAction(title: "设备列表", style: .default) { [weak self] _ in
                     self?.navigationController?.popViewController(animated: true)
                 }
@@ -160,7 +165,7 @@ final class WebController: UIViewController, WKNavigationDelegate, WKUIDelegate 
         setLoading(false)
         if let error = error as? URLError, error.code == .cancelled { return }
         guard presentedViewController == nil, view.window != nil else { return }
-        alert("无法打开 Pi", "请检查网络与服务器地址，或返回重新扫码。", actions: [
+        alert("无法打开 Pi", "请检查网络与服务器地址，或返回设备列表从常用入口重新连接。", actions: [
             UIAlertAction(title: "重试", style: .default) { [weak self] _ in self?.reloadPage() }
         ])
     }

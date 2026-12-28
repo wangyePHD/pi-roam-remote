@@ -238,7 +238,7 @@ final class HomeController: UIViewController {
         }
         let hint = link.entry == nil ? "此链接仅打开一次。加入后，请从 Radius 列表获取设备地址。" : "请确认地址，并为设备取个名字。"
         let note = link.usesRadius && link.kind == .direct && link.entry != nil
-            ? "普通入口可能需要登录 Radius。想直接进入，请改扫自己电脑上的快速连接码。" : hint
+            ? "常用设备入口。首次请登录与 Mac 相同的 Radius 账号。之后从设备列表进入，登录失效时请在本机重新验证。" : hint
         let box = UIAlertController(title: title, message: "\(link.destination)\n\n\(note)", preferredStyle: .alert)
         if link.entry != nil {
             box.addTextField { field in

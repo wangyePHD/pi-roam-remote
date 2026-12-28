@@ -34,6 +34,16 @@ public final class DeviceStoreTest extends Instrumentation {
             store.remember(PiLink.parse("https://work.example.test/_pi-roam/invite/#fixture"), "Direct");
             check(store.devices().size() == 3, "multiple devices, duplicate and transient invites");
             check(!prefs.getAll().toString().contains("fixture") && !prefs.getAll().toString().contains("one-use"), "permanent entries only");
+            check(store.startup()==null,"manual by default");
+            store.setStartup(store.find(base+"laptop"));
+            store = new DeviceStore(prefs);
+            check(store.startup()!=null && store.startup().link.url.equals(base+"laptop"),"cold start keeps only normal URL");
+            check(!prefs.getAll().toString().contains("fixture"),"never retain any invitation secret");
+            store.login(DeviceStore.LOCAL,"");
+            check(store.startup()==null,"separate profiles");
+            store.login("google:101","a@example.test");
+            store.remember(PiLink.parse(base+"laptop"),"Notebook");
+            check(store.startup()==store.find(base+"laptop"),"reconnect updates device");
             store.rename(store.find(base + "laptop"), "Personal");
             store = new DeviceStore(prefs);
             check(store.email().equals("a@example.test") && store.find(base + "laptop").name.equals("Personal"), "restore");
@@ -48,7 +58,10 @@ public final class DeviceStoreTest extends Instrumentation {
             store.logout();
             store.login("google:101", "a@example.test");
             check(store.devices().size() == 3 && store.find(base + "laptop").name.equals("Personal"), "account restored");
+            check(store.startup()==null,"logout cancels auto connect");
+            store.setStartup(store.find(base+"desktop"));
             store.remove(store.find(base + "desktop"));
+            check(new DeviceStore(prefs).startup()==null,"removal cancels auto connect");
             check(new DeviceStore(prefs).devices().size() == 2, "remove");
             result.putString("stream", "DeviceStore tests passed");
             status = Activity.RESULT_OK;

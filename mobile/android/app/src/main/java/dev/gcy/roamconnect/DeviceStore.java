@@ -44,6 +44,7 @@ final class DeviceStore {
     }
 
     void logout() {
+        setStartup(null);
         profile = null;
         devices.clear();
         prefs.edit().remove("profile").remove("email").apply();
@@ -72,7 +73,23 @@ final class DeviceStore {
         save();
     }
 
+    Device startup() {
+        if (profile == null) return null;
+        Device saved = find(prefs.getString("startup:" + profile, null));
+        return saved != null && saved.link.regularEntry() ? saved : null;
+    }
+
+    void setStartup(Device device) {
+        if (profile == null) return;
+        String key = "startup:" + profile;
+        if (device == null) prefs.edit().remove(key).apply();
+        else if (device.link.regularEntry() && devices.contains(device)) {
+            prefs.edit().putString(key, device.link.entry).apply();
+        }
+    }
+
     void remove(Device device) {
+        if (startup() == device) setStartup(null);
         devices.remove(device);
         save();
     }

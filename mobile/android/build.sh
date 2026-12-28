@@ -7,10 +7,16 @@ cache="$root/.tools"
 src="$PWD/app/src/main"
 build="$PWD/.build"
 out="$root/../output/mobile"
+flavor=""
 manifest="$src/AndroidManifest.xml"
 if [[ ${PI_PAD_BUILD:-0} == 1 ]]; then
     manifest="$PWD/app/src/tablet/AndroidManifest.xml"
     build="$PWD/.build-pad"
+    flavor=Pad
+elif [[ ${PI_PHONE_BUILD:-0} == 1 ]]; then
+    manifest="$PWD/app/src/phone/AndroidManifest.xml"
+    build="$PWD/.build-phone"
+    flavor=Mobile
 fi
 mkdir -p "$out" "$cache"
 if [[ -x "$cache/jdk/bin/java" ]]; then export JAVA_HOME="$cache/jdk"; fi
@@ -41,16 +47,18 @@ jar --create --file "$build/client.jar" -C "$build/classes" .
 "$tools/d8" --min-api 26 --lib "$platform" --output "$build/dex" "$build/client.jar" "$zxing"
 (cd "$build/dex" && zip -q -0 ../unsigned.apk classes*.dex)
 "$tools/zipalign" -f 4 "$build/unsigned.apk" "$build/aligned.apk"
-if [[ ${PI_PAD_BUILD:-0} == 1 ]]; then
-    key="$cache/pi-remote-pad.jks"
-    passfile="$cache/pi-remote-pad.pass"
+if [[ -n ${flavor:-} ]]; then
+    identity=pi-remote-pad
+    if [[ $flavor == Mobile ]]; then identity=pi-remote-mobile; fi
+    key="$cache/$identity.jks"
+    passfile="$cache/$identity.pass"
     if [[ ! -f "$key" ]]; then
         (umask 077
          if [[ ! -f "$passfile" ]]; then openssl rand -base64 36 > "$passfile"; fi
          keytool -genkeypair -keystore "$key" -storepass:file "$passfile" -keypass:file "$passfile" \
-          -alias piremote -keyalg RSA -keysize 3072 -validity 10000 -dname 'CN=Pi Remote Pad' </dev/null)
+          -alias piremote -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=Pi Remote $flavor" </dev/null)
     fi
-    apk="$out/Pi-Remote-Pad-1.1.0.apk"
+    apk="$out/Pi-Remote-$flavor-1.2.0.apk"
     "$tools/apksigner" sign --ks "$key" --ks-key-alias piremote --ks-pass "file:$passfile" --v4-signing-enabled false --out "$apk" "$build/aligned.apk"
 else
 key="$cache/roam-debug.keystore"

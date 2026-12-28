@@ -16,7 +16,7 @@ import {
 import { useLayoutEffect, useState } from "react";
 import { Console } from "./console.tsx";
 import { Client, clientLabel, RemoteApp } from "./contract.ts";
-import { QuickConnection } from "./pairing.tsx";
+import { RegularConnection } from "./pairing.tsx";
 import { connect } from "./plugin.ts";
 import s from "./screen.module.css";
 
@@ -74,7 +74,7 @@ function RailShortcut() {
 			<Tooltip.Portal>
 				<Tooltip.Positioner side="top">
 					<Tooltip.Popup data-remote-tip="" className={preview ? s.quickTip : undefined}>
-						{preview ? <QuickConnection preview /> : "Pi Remote"}
+						{preview ? <RegularConnection preview /> : "Pi Remote"}
 					</Tooltip.Popup>
 				</Tooltip.Positioner>
 			</Tooltip.Portal>

@@ -67,6 +67,7 @@ public final class MainActivity extends Activity {
     private String deviceName;
     private String connectionStatus;
     private boolean quickConnection;
+    private PiLink regular;
     private boolean authorizing;
     private Dialog sheet;
     private FrameLayout root;
@@ -78,7 +79,7 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         store = new DeviceStore(getSharedPreferences("connections", MODE_PRIVATE));
         pad = "dev.wangye.piremote.pad".equals(getPackageName());
-        if (pad && !getPreferences(MODE_PRIVATE).getBoolean("started",false)) {
+        if ((pad || "dev.wangye.piremote.mobile".equals(getPackageName())) && !getPreferences(MODE_PRIVATE).getBoolean("started",false)) {
             if (!store.signedIn()) store.login(DeviceStore.LOCAL, "");
             getPreferences(MODE_PRIVATE).edit().putBoolean("started",true).apply();
         }
@@ -98,7 +99,12 @@ public final class MainActivity extends Activity {
         }
         setContentView(root);
         if (store.signedIn() && !store.local() && !GoogleLogin.present(this, store.email())) logout();
-        else home();
+        else {
+            DeviceStore.Device start = state == null && Intent.ACTION_MAIN.equals(getIntent().getAction())
+                    ? store.startup() : null;
+            if (start != null) open(start.link, start.name);
+            else home();
+        }
     }
 
     private void home() {
@@ -248,7 +254,7 @@ public final class MainActivity extends Activity {
             name.setMaxLines(2);
             name.setEllipsize(TextUtils.TruncateAt.END);
             words.addView(name);
-            add(words,label(lastOpened(d.opened),12,MUTED,false),3);
+            add(words,label(store.startup()==d ? "启动时自动连接" : lastOpened(d.opened),12,MUTED,false),3);
             line.addView(words,weight());
             if (!wide) {
                 Button more = action("•••",Color.TRANSPARENT,MUTED,v -> deviceSheet(d));
@@ -289,9 +295,9 @@ public final class MainActivity extends Activity {
             body.addView(new ConsoleArt(getContext(),ConsoleArt.Kind.NETWORK,MINT),MATCH_PARENT,dp(164));
             add(body,centered("连接你的电脑",27,WHITE,true),10);
             add(body,centered("在平板上查看项目，继续和 Agent 对话。",15,MUTED,false),6);
-            add(body,label("在电脑上打开 Pi Roam，点击左下角的二维码图标，在「我的设备」中生成快速连接码。",15,WHITE,false),24);
+            add(body,label("在 Mac 上点 Pi Roam 左下角二维码，扫描「常用设备」入口，在本机登录同一个 Radius 账号。",15,WHITE,false),24);
             connectActions(body);
-            add(body,centered("动态码请保持对准，直到所有帧识别完成。",13,MUTED,false),14);
+            add(body,centered("常用设备只需保存一次地址，手机和平板分别登录。",13,MUTED,false),14);
         }
 
         private void connectActions(LinearLayout body) {
@@ -434,7 +440,7 @@ public final class MainActivity extends Activity {
         top.addView(more, dp(44), dp(48));
         card.addView(top);
         LinearLayout bottom = row();
-        String when = lastOpened(device.opened);
+        String when = store.startup()==device ? "启动时自动连接" : lastOpened(device.opened);
         bottom.addView(label(when, 12, MUTED, false), weight());
         View.OnClickListener connect = v -> open(device.link, device.name);
         bottom.addView(action("连接   ↗", first ? MINT : 0xff20435a, first ? NAVY : MINT, connect), dp(108), dp(48));
@@ -468,6 +474,14 @@ public final class MainActivity extends Activity {
     private void deviceSheet(DeviceStore.Device device) {
         LinearLayout body = sheet(device.name);
         add(body, label(device.link.entry, 13, MUTED, false), 5);
+        if (device.link.regularEntry()) {
+            boolean selected = store.startup() == device;
+            add(body,action(selected ? "取消启动时自动连接" : "启动时自动连接这台电脑",0xff193b4f,MINT,v -> {
+                store.setStartup(selected ? null : device);
+                home();
+            }),14);
+            add(body,label("只保存常用地址，不保存授权码。Radius 要求验证时请在本机登录。",13,MUTED,false),8);
+        }
         add(body, action("修改设备名", 0xff1b344c, WHITE, v -> {
             LinearLayout editor = sheet("修改设备名");
             EditText name = nameInput(device.name);
@@ -492,7 +506,7 @@ public final class MainActivity extends Activity {
 
     private void addDevice() {
         LinearLayout body = sheet("添加设备");
-        add(body, label("点电脑左下角的二维码图标，在 Pi Remote 中生成快速连接码。",14,MUTED,false), 5);
+        add(body, label("点 Mac 左下角的二维码图标，选择「常用设备」。",14,MUTED,false), 5);
         choice(body, ConsoleArt.Kind.SCAN, "扫描二维码", "用相机扫描或从相册选择二维码图片", v -> scan());
         choice(body, ConsoleArt.Kind.LINK, "填写链接", "粘贴 Radius 或 HTTPS 链接", v -> linkSheet());
         showSheet();
@@ -578,14 +592,26 @@ public final class MainActivity extends Activity {
         }
         String hint = link.entry == null ? "未识别到固定入口。请在加入后添加主机链接。" :
                 saved == null ? "请确认你信任这台电脑。只保存设备入口，不保存一次性登录码或邀请码。" : "这台电脑已在列表中，将使用本次链接打开。";
-        if (link.radius && "连接 Pi".equals(link.kind)) {
-            hint = "这是普通入口，可能需要登录 Radius。想直接进入，请改扫电脑上的「快速连接码」。";
+        if (link.regularEntry()) {
+            hint = "这是常用设备入口。首次请登录与 Mac 相同的 Radius 账号。以后点设备卡片即可，账号到期时在这里重新登录。";
         }
         add(body,label(hint,13,MUTED,false),12);
+        android.widget.CheckBox auto = new android.widget.CheckBox(this);
+        if (link.regularEntry()) {
+            auto.setText("启动 App 时自动连接这台电脑");
+            auto.setTextColor(WHITE);
+            auto.setMinHeight(dp(48));
+            auto.setChecked(saved != null && store.startup() == saved);
+            add(body,auto,8);
+        }
         add(body,action(link.entry == null ? "在应用内打开" : saved == null ? "添加并连接" : "连接设备",MINT,NAVY,v -> {
             String value = name.getText().toString().trim();
             if (value.isEmpty()) { name.setError("请输入设备名");return; }
             open(link, value);
+            if (link.regularEntry()) {
+                if (auto.isChecked()) store.setStartup(store.find(link.entry));
+                else if (saved != null && store.startup() == store.find(link.entry)) store.setStartup(null);
+            }
         }),18);
         showSheet();
     }
@@ -605,14 +631,7 @@ public final class MainActivity extends Activity {
             String raw = data.getStringExtra("scan");
             PiLink.Quick quick = PiLink.quick(raw);
             if (quick == null) {
-                PiLink link = PiLink.parse(raw);
-                if (link != null && link.radius && "连接 Pi".equals(link.kind) && link.entry != null) {
-                    LinearLayout body = sheet("这是普通入口码");
-                    add(body, label("这个码只包含地址，需要在本机登录 Radius。请在 Mac 的 Pi Remote → 连接设备 → 我的设备中点「生成快速连接码」，再扫新码。", 15, WHITE, false), 12);
-                    add(body, action("重新扫码", MINT, NAVY, v -> scan()), 20);
-                    add(body, action("仍用普通入口登录", 0xff193b4f, WHITE, v -> confirm(raw)), 10);
-                    showSheet();
-                } else confirm(raw);
+                confirm(raw);
             } else {
                 DeviceStore.Device saved = store.find(quick.link.entry);
                 open(quick.link, saved == null ? quick.name : saved.name, true);
@@ -712,7 +731,8 @@ public final class MainActivity extends Activity {
         root.removeAllViews();
         root.setBackgroundColor(NAVY);
         quickConnection = quick;
-        connectionStatus = quick ? "正在打开短时授权" : link.kind;
+        regular = !quick && link.regularEntry() ? link : null;
+        connectionStatus = quick ? "短时授权" : regular != null ? "常用设备入口" : link.kind;
         web = addPage(link.radius || quick, false, quick ? link : null);
         web.loadUrl(link.url);
     }
@@ -721,8 +741,23 @@ public final class MainActivity extends Activity {
         LinearLayout body = sheet(deviceName);
         add(body, label((quickConnection ? "快速连接 · " : "普通连接 · ") + connectionStatus, 14, MUTED, false), 6);
         if (pad) zoomControls(body);
-        if (!child && (quickConnection || "Radius 登录页".equals(connectionStatus))) {
-            add(body, action("重新扫快速连接码", 0xff193b4f, WHITE, v -> { home(); scan(); }), 12);
+        if (!child && regular != null) {
+            final PiLink target = regular;
+            add(body,action("通过常用入口重新连接",0xff193b4f,WHITE,v -> {
+                closeSheet();
+                current.loadUrl(target.entry);
+            }),12);
+            DeviceStore.Device device = store.find(target.entry);
+            if (device != null) {
+                boolean selected = store.startup() == device;
+                add(body,action(selected ? "取消启动时自动连接" : "启动时自动连接这台电脑",0xff193b4f,MINT,v -> {
+                    store.setStartup(selected ? null : device);
+                    closeSheet();
+                    toast(selected ? "已取消自动连接" : "下次启动时自动连接");
+                }),12);
+            }
+        } else if (!child && (quickConnection || "Radius 登录页".equals(connectionStatus))) {
+            add(body, action("扫描常用设备码", 0xff193b4f, WHITE, v -> { home(); scan(); }), 12);
         }
         if (current.canGoBack()) add(body,action("后退",0xff193b4f,WHITE,v -> {closeSheet();current.goBack();}),12);
         if (child) add(body,action("关闭子窗口",0xff193b4f,WHITE,v -> {closeSheet();closePopup();}),14);
@@ -910,6 +945,7 @@ public final class MainActivity extends Activity {
 
             private boolean pairingPending = pairing != null;
             private boolean sawSignIn;
+            private boolean recovered;
 
             @Override public void onPageFinished(WebView view, String url) {
                 if (web != view || view.getVisibility() != View.VISIBLE) return;
@@ -919,6 +955,7 @@ public final class MainActivity extends Activity {
                     connectionStatus = sawSignIn ? "已到 Pi 授权页" : page.radius ? "Radius 入口" :
                             page.authority.equals(pairing.authority) ? "等待 Pi 授权" : "已跳转到其他站点";
                 }
+                if (regular != null && page.radius) cookies.flush();
                 if (pairingPending || page.radius) {
                     view.evaluateJavascript("!!document.querySelector('input[type=email],input[autocomplete=email]') && document.body.innerText.includes('Enter Radius')", result -> {
                         if (web == view && url.equals(view.getUrl()) && "true".equals(result)) {
@@ -951,11 +988,20 @@ public final class MainActivity extends Activity {
             }
 
             @Override public void onReceivedHttpError(WebView view, WebResourceRequest req, WebResourceResponse error) {
-                if (pairingPending && (view != web || isFinishing() || isDestroyed())) return;
+                if (view != (child ? popup : web) || isFinishing() || isDestroyed()) return;
+                if (!child && req.isForMainFrame() && regular != null && !recovered
+                        && error.getStatusCode() == 401 && "GET".equals(req.getMethod())) {
+                    PiLink failed = PiLink.parse(req.getUrl().toString());
+                    if (failed != null && regular.entry.equals(failed.entry) && !regular.url.equals(failed.url)) {
+                        recovered = true;
+                        view.loadUrl(regular.entry);
+                        return;
+                    }
+                }
                 if (req.isForMainFrame() && pairingPending && error.getStatusCode() >= 400 && error.getStatusCode() < 500) {
                     view.setVisibility(View.INVISIBLE);
                     new AlertDialog.Builder(MainActivity.this).setTitle("快速连接码不可用")
-                            .setMessage("请在电脑上重新生成快速连接码，然后马上扫码。")
+                            .setMessage("此临时授权可能已经过期。请改扫 Mac 的「常用设备」入口，并在本机登录 Radius。")
                             .setPositiveButton("重新扫码", (d, i) -> {
                                 home();
                                 startActivityForResult(new Intent(MainActivity.this, ScanActivity.class), SCAN);
@@ -1023,6 +1069,7 @@ public final class MainActivity extends Activity {
         finishFiles(null);
         ((FrameLayout) web.getParent()).removeView(web);
         web.destroy();
+        regular = null;
         web = null;
         toolbar = null;
         CookieManager.getInstance().flush();
